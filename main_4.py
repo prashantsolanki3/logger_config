@@ -8,23 +8,31 @@ import azure.identity
 import azure.keyvault.secrets
 # ###################
 
-FORMAT = '%(asctime)s %(levelname)s [%(name)s] [%(filename)s:%(lineno)d] '
-'- %(message)s'
+FORMAT = '%(asctime)s %(levelname)s [%(name)s] [%(filename)s:%(lineno)d] - %(message)s'
 
-# 1. Configure Python's standard logging
+# 1. Configure Python's standard logging - root logger setup
 logging.basicConfig(
-    level=logging.INFO,
-    format=FORMAT,  # structlog handles formatting
-    # handlers=[
-    #     logging.FileHandler("my_application.log"),  # Log to a file
-    #     logging.StreamHandler(),  # Optional: also log to console
-    # ],
+    level=logging.DEBUG,  # Set to DEBUG to capture all levels
+    format=FORMAT,
+    handlers=[
+        logging.FileHandler("my_application.log"),  # Log to file
+        logging.StreamHandler(),  # Also log to console
+    ],
+    force=True  # Force reconfiguration of root logger
 )
 
+# Get the root logger and ensure it's properly configured
 ROOT_LOGGER = logging.getLogger()
-ROOT_LOGGER.setLevel(logging.INFO)
-ROOT_LOGGER.addHandler(logging.StreamHandler())
-ROOT_LOGGER.addHandler(logging.FileHandler("my_application.log"))
+ROOT_LOGGER.setLevel(logging.DEBUG)
+
+# Configure all existing and future loggers to use root logger settings
+logging.getLogger().setLevel(logging.DEBUG)
+
+# Set specific third-party loggers to appropriate levels
+logging.getLogger('azure').setLevel(logging.INFO)
+logging.getLogger('sqlalchemy').setLevel(logging.WARNING)  # Reduce SQLAlchemy verbosity
+logging.getLogger('duckdb').setLevel(logging.INFO)
+logging.getLogger('urllib3').setLevel(logging.WARNING)  # Azure uses urllib3
 
 # 2. Configure structlog
 structlog.configure(
@@ -55,24 +63,54 @@ log = structlog.get_logger("core")
 # Ensure the root logger is initialized and any placeholder loggers are fully created
 # by attempting to get them. This is good practice before inspecting loggerDict.
 for name in logging.root.manager.loggerDict:
-    logging.getLogger(name)
+    logger = logging.getLogger(name)
+    # Ensure all loggers propagate to root (this is default but being explicit)
+    logger.propagate = True
+    # Remove any handlers that might bypass the root logger
+    if logger.handlers:
+        print(f"Logger '{name}' has {len(logger.handlers)} handlers - clearing them to use root logger")
+        logger.handlers.clear()
 
 # Get a list of all logger names
 logger_names = list(logging.root.manager.loggerDict.keys())
 
-# Get a list of all Logger objects
-all_loggers = [logging.getLogger(name) for name in logger_names]
-
-# Print the names of all loggers
+# Print the names of all loggers and their configuration
 print("Names of all defined loggers:")
 for name in logger_names:
-    print(f"- {name}")
+    logger = logging.getLogger(name)
+    print(f"- {name}: level={logging.getLevelName(logger.level)}, propagate={logger.propagate}, handlers={len(logger.handlers)}")
 
-# You can also iterate through the all_loggers list to inspect individual logger objects
-# For example, to see their level:
-# print("\nLevels of all defined loggers:")
-# for logger in all_loggers:
-#     print(f"- {logger.name}: {logging.getLevelName(logger.level)}")
+print(f"\nRoot logger handlers: {len(ROOT_LOGGER.handlers)}")
+for i, handler in enumerate(ROOT_LOGGER.handlers):
+    print(f"  Handler {i}: {type(handler).__name__}")
+
+# Test logging from different sources
+print("\n=== Testing different logger sources ===")
+test_logger = logging.getLogger("test.module")
+test_logger.info("This is a test message from test.module logger")
+
+azure_logger = logging.getLogger("azure.core")
+azure_logger.info("This is a test message from azure.core logger")
+
+sqlalchemy_logger = logging.getLogger("sqlalchemy.engine")
+sqlalchemy_logger.warning("This is a test message from sqlalchemy.engine logger")
+
+# Test Azure Key Vault logging (without actually connecting)
+print("\n=== Testing Azure Key Vault logger behavior ===")
+try:
+    # This will create Azure logger entries for demonstration
+    from azure.identity import DefaultAzureCredential
+    from azure.keyvault.secrets import SecretClient
+    
+    # This will generate some Azure logging activity even if it fails to connect
+    azure_kv_logger = logging.getLogger("azure.keyvault.secrets")
+    azure_kv_logger.info("Azure Key Vault logger test - this will appear in the root logger file")
+    
+    print("Azure Key Vault logging test completed - check the log file!")
+except Exception as e:
+    logging.getLogger("azure.test").error(f"Azure test failed (expected): {e}")
+    
+print("=== End of logger tests ===\n")
 
 
 # ###################
