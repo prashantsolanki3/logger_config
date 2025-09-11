@@ -6,6 +6,17 @@ from datetime import datetime
 import uuid
 import azure.identity
 import azure.keyvault.secrets
+import alembic
+import llama_index
+
+from llama_index.core import (
+    Document,
+    DocumentSummaryIndex,
+    SimpleDirectoryReader,
+    VectorStoreIndex,
+    get_response_synthesizer
+)
+from llama_index.llms.azure_openai import AzureOpenAI
 # ###################
 
 FORMAT = '%(asctime)s %(levelname)s [%(name)s] [%(filename)s:%(lineno)d] - %(message)s'
@@ -29,7 +40,10 @@ ROOT_LOGGER.setLevel(logging.DEBUG)
 logging.getLogger().setLevel(logging.DEBUG)
 
 # Set specific third-party loggers to appropriate levels
-logging.getLogger('azure').setLevel(logging.INFO)
+# logging.getLogger('azure').setLevel(logging.CRITICAL + 1)  # Disable all Azure logs
+# Alternative approaches (choose one):
+# logging.getLogger('azure').disabled = True  # Completely disable Azure logger
+# logging.getLogger('azure').propagate = False  # Prevent propagation to root logger (moved above)
 logging.getLogger('sqlalchemy').setLevel(logging.WARNING)  # Reduce SQLAlchemy verbosity
 logging.getLogger('duckdb').setLevel(logging.INFO)
 logging.getLogger('urllib3').setLevel(logging.WARNING)  # Azure uses urllib3
@@ -65,11 +79,16 @@ log = structlog.get_logger("core")
 for name in logging.root.manager.loggerDict:
     logger = logging.getLogger(name)
     # Ensure all loggers propagate to root (this is default but being explicit)
-    logger.propagate = True
+    # BUT skip Azure loggers since we want to suppress them
+    if not name.startswith('azure'):
+        logger.propagate = True
     # Remove any handlers that might bypass the root logger
     if logger.handlers:
         print(f"Logger '{name}' has {len(logger.handlers)} handlers - clearing them to use root logger")
         logger.handlers.clear()
+
+# Set Azure loggers to not propagate (this must come AFTER the loop above)
+logging.getLogger('azure').propagate = False
 
 # Get a list of all logger names
 logger_names = list(logging.root.manager.loggerDict.keys())

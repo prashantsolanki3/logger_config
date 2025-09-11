@@ -11,4 +11,7 @@ dependencies = [
     "duckdb-engine>=0.13.0",
     "azure-keyvault-secrets>=4.8.0",
     "azure-identity>=1.13.0",
+    "alembic>=1.11.1",
+    "llama_index>=0.12.45",
+    "llama_index-llms-azure-openai>=0.3.2",
 ]
