@@ -39,14 +39,16 @@ ROOT_LOGGER.setLevel(logging.DEBUG)
 # Configure all existing and future loggers to use root logger settings
 logging.getLogger().setLevel(logging.DEBUG)
 
-# Set specific third-party loggers to appropriate levels
-# logging.getLogger('azure').setLevel(logging.CRITICAL + 1)  # Disable all Azure logs
-# Alternative approaches (choose one):
-# logging.getLogger('azure').disabled = True  # Completely disable Azure logger
-# logging.getLogger('azure').propagate = False  # Prevent propagation to root logger (moved above)
-logging.getLogger('sqlalchemy').setLevel(logging.WARNING)  # Reduce SQLAlchemy verbosity
-logging.getLogger('duckdb').setLevel(logging.INFO)
-logging.getLogger('urllib3').setLevel(logging.WARNING)  # Azure uses urllib3
+# Set specific third-party loggers to appropriate levels (these are now suppressed via propagate=False)
+# The level settings below won't affect the log file since propagation is disabled,
+# but they can still be useful for debugging if you temporarily enable propagation
+# logging.getLogger('sqlalchemy').setLevel(logging.WARNING)
+# logging.getLogger('duckdb').setLevel(logging.INFO)
+# logging.getLogger('urllib3').setLevel(logging.WARNING)
+# logging.getLogger('alembic').setLevel(logging.INFO)
+# logging.getLogger('llama_index').setLevel(logging.INFO)
+# logging.getLogger('openai').setLevel(logging.WARNING)
+# logging.getLogger('httpx').setLevel(logging.WARNING)
 
 # 2. Configure structlog
 structlog.configure(
@@ -74,21 +76,66 @@ structlog.configure(
 log = structlog.get_logger("core")
 
 
+import sys
+import pkgutil
+import importlib.util
+
+def is_application_logger(logger_name: str) -> bool:
+    """
+    Dynamically determine if a logger belongs to application code or dependencies.
+    Returns True for application loggers, False for dependency loggers.
+    """
+    # Extract the top-level module name
+    module_name = logger_name.split('.')[0]
+    
+    # Single method: Check if module is installed in site-packages/virtual environment or stdlib
+    try:
+        spec = importlib.util.find_spec(module_name)
+        if spec:
+            # Check origin (regular modules) or submodule_search_locations (namespace packages)
+            paths_to_check = []
+            if spec.origin:
+                paths_to_check.append(spec.origin)
+            if hasattr(spec, 'submodule_search_locations') and spec.submodule_search_locations:
+                paths_to_check.extend(spec.submodule_search_locations)
+            
+            # Check if any path indicates it's a dependency
+            for path in paths_to_check:
+                if any(path_part in path for path_part in 
+                      ['site-packages', 'dist-packages', '.venv', 'venv', 'conda', 
+                       'python3.11', 'python3.12', 'python3.10', 'lib/python']):
+                    return False  # It's a dependency
+            
+            # If we have paths but none match dependency patterns, it's application code
+            return True
+        else:
+            # No spec found, likely application code
+            return True
+    except Exception:
+        # If we can't determine, treat as application to be safe
+        return True
+
 # Ensure the root logger is initialized and any placeholder loggers are fully created
 # by attempting to get them. This is good practice before inspecting loggerDict.
 for name in logging.root.manager.loggerDict:
     logger = logging.getLogger(name)
-    # Ensure all loggers propagate to root (this is default but being explicit)
-    # BUT skip Azure loggers since we want to suppress them
-    if not name.startswith('azure'):
+    
+    # Dynamically determine if this is an application logger or dependency logger
+    is_app_logger = is_application_logger(name)
+    
+    if is_app_logger:
+        # Enable propagation for application loggers
         logger.propagate = True
+        print(f"Application logger (propagating): {name}")
+    else:
+        # Disable propagation for dependency loggers
+        logger.propagate = False
+        print(f"Dependency logger (suppressed): {name}")
+    
     # Remove any handlers that might bypass the root logger
     if logger.handlers:
         print(f"Logger '{name}' has {len(logger.handlers)} handlers - clearing them to use root logger")
         logger.handlers.clear()
-
-# Set Azure loggers to not propagate (this must come AFTER the loop above)
-logging.getLogger('azure').propagate = False
 
 # Get a list of all logger names
 logger_names = list(logging.root.manager.loggerDict.keys())
